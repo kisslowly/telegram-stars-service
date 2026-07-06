@@ -1,0 +1,15 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: "telegram-admin"
+  group_by: ["alertname"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: "telegram-admin"
+    webhook_configs:
+      - url: "http://api:8000/api/v1/internal/alerts"
+        send_resolved: true

@@ -1,0 +1,108 @@
+# Продакшен-конфигурация Docker Compose
+# Отличия от dev: нет монтирования исходников, --reload, открытых портов БД
+# Использовать: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+
+x-app-env: &app-env
+  ENV: production
+  DEBUG: "false"
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: 5432
+  POSTGRES_USER: stars_user
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+  POSTGRES_DB: stars_db
+  REDIS_HOST: redis
+  REDIS_PORT: 6379
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required}
+  TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:?TELEGRAM_WEBHOOK_SECRET is required}
+  TELEGRAM_WEBHOOK_URL: ${TELEGRAM_WEBHOOK_URL:?TELEGRAM_WEBHOOK_URL is required}
+  JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required}
+  LOG_LEVEL: INFO
+  LOG_JSON: "true"
+
+services:
+  nginx:
+    ports:
+      - "80:80"
+      - "443:443"  # SSL
+    volumes:
+      - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      - ./certbot/www:/var/www/certbot:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+    restart: always
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
+    environment:
+      <<: *app-env
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: always
+    # Без volumes в продакшене — код встроен в образ
+    # Для hotfix: docker compose build api && docker compose up -d api
+
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: python -m app.workers.set_webhook set-and-poll
+    environment:
+      <<: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: always
+
+  celery_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: celery -A app.tasks.celery:celery_app worker --loglevel=info -Q payments,stars,notifications,retries,cleanup,default --concurrency=4
+    environment:
+      <<: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: always
+
+  celery_beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: celery -A app.tasks.celery:celery_app beat --loglevel=info
+    environment:
+      <<: *app-env
+    depends_on:
+      - redis
+    restart: always
+
+  postgres:
+    ports: []  # Не открываем порты наружу в продакшене
+    restart: always
+
+  redis:
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
+    ports: []  # Не открываем порты наружу
+    restart: always
+
+  prometheus:
+    ports:
+      - "127.0.0.1:9090:9090"  # Только localhost
+    restart: always
+
+  grafana:
+    ports:
+      - "127.0.0.1:3000:3000"  # Только localhost
+    restart: always

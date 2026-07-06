@@ -1,0 +1,26 @@
+groups:
+  - name: stars-service-alerts
+    rules:
+      - alert: HighApiErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Высокий уровень ошибок 5xx на API"
+
+      - alert: CeleryQueueBacklog
+        expr: celery_queue_length{queue="stars"} > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Очередь начисления Stars накапливает задачи"
+
+      - alert: PaymentProcessingLatencyHigh
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket{handler="/api/v1/payments/webhook"}[5m])) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Высокая латентность обработки платёжных webhook"
